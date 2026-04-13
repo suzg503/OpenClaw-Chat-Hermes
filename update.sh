@@ -1,0 +1,67 @@
+#!/bin/bash
+set -e
+
+# Configuration
+# If not in a project dir, default to ~/OpenClaw-Chat-Hermes
+INSTALL_DIR="$HOME/OpenClaw-Chat-Hermes"
+
+emit_phase() {
+    echo "::hermesui-update-phase::$1"
+}
+
+restore_deploy_lockfiles() {
+    git restore -- package-lock.json backend/package-lock.json frontend/package-lock.json 2>/dev/null || true
+}
+
+if [ -f "deploy-release.sh" ]; then
+    PROJECT_ROOT="$(pwd)"
+elif [ -d "$INSTALL_DIR" ]; then
+    PROJECT_ROOT="$INSTALL_DIR"
+else
+    echo "Error: Could not find OpenClaw Chat Hermes installation."
+    echo "Checked: $(pwd) and $INSTALL_DIR"
+    exit 1
+fi
+
+SERVICE_DIR="$HOME/.config/systemd/user"
+
+echo "================================================"
+echo "   OpenClaw Chat Hermes - 更新脚本"
+echo "================================================"
+
+# 1. 从服务文件中探测现有端口
+emit_phase "detect-service"
+EXISTING_PORT=""
+SERVICES=$(ls $SERVICE_DIR/hermesui-*.service 2>/dev/null | sort -V || true)
+
+if [ -n "$SERVICES" ]; then
+    # 使用找到的第一个服务端口作为默认值
+    FIRST_SERVICE=$(echo "$SERVICES" | head -n 1)
+    EXISTING_PORT=$(basename "$FIRST_SERVICE" | sed 's/hermesui-\([0-9]*\)\.service/\1/')
+    echo "检测到正在运行的端口: $EXISTING_PORT"
+else
+    # 检查旧版服务文件
+    if [ -f "$SERVICE_DIR/hermesui.service" ]; then
+        EXISTING_PORT="3115"
+        echo "检测到旧版安装 (端口 3115)"
+    fi
+fi
+
+TARGET_PORT=${1:-$EXISTING_PORT}
+TARGET_PORT=${TARGET_PORT:-3115}
+
+emit_phase "git-pull"
+echo "正在从 GitHub 更新代码，目录: $PROJECT_ROOT..."
+cd "$PROJECT_ROOT"
+restore_deploy_lockfiles
+git pull
+
+emit_phase "deploy-release"
+echo "开始升级端口 $TARGET_PORT 的服务..."
+./deploy-release.sh "$TARGET_PORT"
+
+emit_phase "complete"
+echo "================================================"
+echo "升级完成！"
+echo "您的配置和数据已保留。"
+echo "================================================"
